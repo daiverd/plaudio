@@ -14,7 +14,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
@@ -219,21 +218,13 @@ class Mpv:
         if not exe:
             sys.exit(f"Can't find mpv at {mpv_path!r}. Install it with: sudo apt install mpv. "
                      f"Or set mpv_path in {CONFIG_PATH} to where your mpv is.")
-        self.dir = tempfile.mkdtemp(prefix="plaudio-")
-        self.path = os.path.join(self.dir, "mpv.sock")
+        self.sock, theirs = socket.socketpair()
         self.proc = subprocess.Popen(
             [exe, "--idle=yes", "--no-video", "--no-terminal", "--keep-open=yes",
-             "--input-default-bindings=no", f"--input-ipc-server={self.path}"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(100):
-            try:
-                self.sock = socket.socket(socket.AF_UNIX)
-                self.sock.connect(self.path)
-                break
-            except OSError:
-                time.sleep(0.05)
-        else:
-            sys.exit("Could not start mpv.")
+             "--input-default-bindings=no", f"--input-ipc-client=fd://{theirs.fileno()}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            pass_fds=[theirs.fileno()])
+        theirs.close()
         self.buf = b""
         self.rid = 0
         self.lock = threading.Lock()
@@ -267,11 +258,6 @@ class Mpv:
                 self.proc.wait(timeout=5)
             except Exception:
                 self.proc.kill()
-        try:
-            os.unlink(self.path)
-            os.rmdir(self.dir)
-        except OSError:
-            pass
 
 
 # ---------- the player ----------
