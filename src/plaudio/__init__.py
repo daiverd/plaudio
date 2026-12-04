@@ -9,8 +9,10 @@ import atexit
 import getpass
 import json
 import os
+import re
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -18,12 +20,14 @@ import termios
 import threading
 import time
 import tty
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
 
 CONFIG_PATH = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "plaudio", "config.json")
 SYNC_EVERY = 15  # seconds
+PAGE = 10        # books per page on the bookshelf
 
 HELP = """Keys:
   space        pause or resume
@@ -37,13 +41,41 @@ HELP = """Keys:
   - +          volume down or up
   s            sleep timer: 15, 30, 60 minutes, end of chapter, off
   h            this help
-  q            save position and quit"""
+  q            save position and stop playing"""
+
+SHELF_HELP = """Bookshelf keys:
+  a, t, d              sort by author, title or date added; press again to reverse
+  n or Page Down       next page
+  p or Page Up         previous page
+  Home, End            first or last page
+  r                    read this page again
+  a number, then Enter play that book; Escape cancels the number
+  h                    this help
+  q                    quit"""
 
 
 # ---------- small helpers ----------
 
 def say(*parts):
-    print(*parts, flush=True)
+    text = " ".join(str(p) for p in parts)
+    print("\n".join(_printable(line) for line in text.split("\n")), flush=True)
+
+
+def _printable(line):
+    """Drop control and invisible formatting characters, so nothing can send escape codes to the terminal."""
+    return "".join(ch for ch in line if unicodedata.category(ch) not in ("Cc", "Cf"))
+
+
+def clean(text):
+    """Text from the server, made safe to print as part of one line.
+
+    Titles come from tags, Audible and Google. Escape codes could change the terminal,
+    bidi overrides could make a line read as something else, zero-width characters hide,
+    and a newline would start a fake line in a numbered list.
+    """
+    text = "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch
+                   for ch in str(text or "") if unicodedata.category(ch) != "Cf")
+    return " ".join(text.split())
 
 
 def spoken(seconds):
@@ -71,6 +103,92 @@ def save_config(cfg):
     fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(cfg, f, indent=2)
+
+
+# ---------- the terminal ----------
+# Single-key mode: each key press arrives at once, without Enter and without echo.
+# Ctrl-Z, a closed terminal and kill all give the terminal back in normal line mode.
+
+_term = {"saved": None, "keys": False, "resume_keys": False}
+
+KEY_NAMES = {b"[A": "UP", b"[B": "DOWN", b"[C": "RIGHT", b"[D": "LEFT",
+             b"OA": "UP", b"OB": "DOWN", b"OC": "RIGHT", b"OD": "LEFT",
+             b"[5~": "PAGEUP", b"[6~": "PAGEDOWN",
+             b"[H": "HOME", b"OH": "HOME", b"[1~": "HOME", b"[7~": "HOME",
+             b"[F": "END", b"OF": "END", b"[4~": "END", b"[8~": "END"}
+
+
+def keys_mode():
+    if not sys.stdin.isatty():
+        return
+    fd = sys.stdin.fileno()
+    if _term["saved"] is None:
+        _term["saved"] = termios.tcgetattr(fd)
+        atexit.register(line_mode)
+        signal.signal(signal.SIGTSTP, _on_stop)
+        signal.signal(signal.SIGCONT, _on_continue)
+        signal.signal(signal.SIGTERM, _on_end)
+        signal.signal(signal.SIGHUP, _on_end)
+    tty.setcbreak(fd)
+    _term["keys"] = True
+
+
+def line_mode():
+    _term["keys"] = False
+    if _term["saved"] is not None:
+        try:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, _term["saved"])
+        except (termios.error, OSError):
+            pass   # the terminal is already gone
+
+
+def _on_stop(*_):        # Ctrl-Z: give the terminal back, then stop
+    _term["resume_keys"] = _term["keys"]
+    line_mode()
+    signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGTSTP)
+
+
+def _on_continue(*_):    # fg: back to single keys if that's where we were
+    signal.signal(signal.SIGTSTP, _on_stop)
+    if _term["resume_keys"]:
+        keys_mode()
+
+
+def _on_end(*_):         # killed, or the terminal closed: still save and clean up
+    line_mode()
+    raise SystemExit(0)
+
+
+def drop_typed_ahead():
+    """Forget keys pressed before now, so extra presses don't carry over to the next screen."""
+    if sys.stdin.isatty():
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+
+
+def read_key(timeout=None):
+    """One key press: a character, or UP, PAGEDOWN, HOME, ENTER, ESC, BACKSPACE and so on.
+
+    None if nothing arrives within timeout, "" for keys we don't know. EOFError when input closes.
+    """
+    fd = sys.stdin.fileno()
+    if not select.select([fd], [], [], timeout)[0]:
+        return None
+    b = os.read(fd, 1)
+    if not b:
+        raise EOFError
+    if b == b"\x1b":
+        seq = b""
+        while select.select([fd], [], [], 0.05)[0]:
+            seq += os.read(fd, 1)
+            if len(seq) >= 2 and (seq[-1:].isalpha() or seq.endswith(b"~")):
+                break
+        return KEY_NAMES.get(seq, "") if seq else "ESC"
+    if b in (b"\r", b"\n"):
+        return "ENTER"
+    if b in (b"\x7f", b"\x08"):
+        return "BACKSPACE"
+    return b.decode(errors="ignore")
 
 
 # ---------- Audiobookshelf API ----------
@@ -142,7 +260,7 @@ def login():
             if dst and os.path.isdir(dst):
                 cfg["path_map"][src] = dst
     save_config(cfg)
-    say(f"Logged in as {u['username']}. Saved to {CONFIG_PATH}")
+    say(f"Logged in as {clean(u['username'])}. Saved to {CONFIG_PATH}")
 
 
 # ---------- choosing a book ----------
@@ -157,13 +275,18 @@ def all_books(abs_):
     return books
 
 
+def get_progress(abs_):
+    me = abs_.api("GET", "/api/me")
+    return {p["libraryItemId"]: p for p in me.get("mediaProgress", []) if not p.get("episodeId")}
+
+
 def describe(item, progress):
     md = item["media"]["metadata"]
-    line = md.get("title") or "?"
+    line = clean(md.get("title")) or "?"
     if md.get("seriesName"):
-        line += f" ({md['seriesName']})"
+        line += f" ({clean(md['seriesName'])})"
     if md.get("authorName"):
-        line += f", by {md['authorName']}"
+        line += f", by {clean(md['authorName'])}"
     p = progress.get(item["id"])
     if p and p.get("isFinished"):
         line += ". Finished"
@@ -174,8 +297,7 @@ def describe(item, progress):
 
 
 def choose(abs_, mode, words):
-    me = abs_.api("GET", "/api/me")
-    progress = {p["libraryItemId"]: p for p in me.get("mediaProgress", []) if not p.get("episodeId")}
+    progress = get_progress(abs_)
     books = all_books(abs_)
     if mode == "continue":
         started = [b for b in books if b["id"] in progress and not progress[b["id"]].get("isFinished")
@@ -183,9 +305,9 @@ def choose(abs_, mode, words):
         books = sorted(started, key=lambda b: -progress[b["id"]].get("lastUpdate", 0))
         heading = "Continue listening"
         if not books:
-            say("Nothing in progress. Try: plaudio search <words>, or plaudio all")
+            say("Nothing in progress. Try: plaudio search <words>, or plaudio shelf")
             return None
-    elif mode == "search":
+    else:
         q = " ".join(words).lower()
         hay = lambda b: " ".join(str(b["media"]["metadata"].get(k) or "") for k in
                                  ("title", "authorName", "seriesName", "narratorName")).lower()
@@ -194,8 +316,6 @@ def choose(abs_, mode, words):
         if not books:
             say("No matches.")
             return None
-    else:
-        heading = "All books"
     say(f"{heading}: {len(books)}")
     for i, b in enumerate(books, 1):
         say(f"{i}. {describe(b, progress)}")
@@ -208,6 +328,151 @@ def choose(abs_, mode, words):
     if not ans.isdigit() or not 1 <= int(ans) <= len(books):
         return None
     return books[int(ans) - 1]
+
+
+# ---------- the bookshelf ----------
+
+SORTS = {"a": "author", "t": "title", "d": "date added"}
+
+
+def natural(text):
+    """Sort key where numbers sort as numbers, so book 10 comes after book 2."""
+    return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", text or "", flags=re.ASCII)]
+
+
+def sort_books(books, kind, reverse):
+    md = lambda b: b["media"]["metadata"]
+    title = lambda b: natural(md(b).get("titleIgnorePrefix") or md(b).get("title"))   # "Odessa File, The"
+    if kind == "a":
+        key = lambda b: (not md(b).get("authorNameLF"), natural(md(b).get("authorNameLF")),   # "McKinty, Adrian"
+                         natural(md(b).get("seriesName")), title(b))
+    elif kind == "d":
+        key = lambda b: b.get("addedAt") or 0
+    else:
+        key = title
+    return sorted(books, key=key, reverse=reverse)
+
+
+def order_name(kind, reverse):
+    if kind == "d":
+        return "newest first" if reverse else "oldest first"
+    return "Z to A" if reverse else "A to Z"
+
+
+def status(item, progress):
+    p = progress.get(item["id"]) or {}
+    if p.get("isFinished"):
+        return "Finished"
+    if p.get("currentTime"):
+        return f"{max(1, int((p.get('progress') or 0) * 100))}%"
+    return "Unread"
+
+
+def shelf_line(n, item, progress):
+    md = item["media"]["metadata"]
+    line = f"{n}. {clean(md.get('title')) or '?'}"
+    if md.get("authorName"):
+        line += f" by {clean(md['authorName'])}"
+    return f"{line}, {status(item, progress)}"
+
+
+def read_number(first):
+    """A book number typed one key at a time and echoed as typed. Enter finishes; Escape cancels."""
+    digits = first
+    sys.stdout.write("Book number: " + first)
+    sys.stdout.flush()
+    while True:
+        k = read_key()
+        if k and len(k) == 1 and k.isdigit():
+            digits += k
+            sys.stdout.write(k)
+        elif k == "BACKSPACE" and digits:
+            digits = digits[:-1]
+            sys.stdout.write("\b \b")
+        elif k in ("ENTER", "ESC"):
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+            return int(digits) if k == "ENTER" and digits else None
+        sys.stdout.flush()
+
+
+def shelf(abs_):
+    cfg = abs_.cfg
+    kind, rev = cfg.get("shelf_sort", "t"), cfg.get("shelf_reverse", False)
+    if kind not in SORTS:
+        kind, rev = "t", False
+    page = 0
+    while True:
+        # Read fresh every time, so percentages are current after listening.
+        progress = get_progress(abs_)
+        books = sort_books(all_books(abs_), kind, rev)
+        if not books:
+            say("No books.")
+            return
+        last = (len(books) - 1) // PAGE
+        page = min(page, last)
+
+        def show(heading=""):
+            say(f"{heading}Page {page + 1} of {last + 1}.")
+            for i in range(page * PAGE, min(len(books), (page + 1) * PAGE)):
+                say(shelf_line(i + 1, books[i], progress))
+
+        show(f"Bookshelf, {len(books)} books, sorted by {SORTS[kind]}, {order_name(kind, rev)}. ")
+        keys_mode()
+        drop_typed_ahead()
+        item = None
+        try:
+            while item is None:
+                k = read_key()
+                if k in SORTS:
+                    if k == kind:
+                        rev = not rev
+                    else:
+                        kind, rev = k, k == "d"    # dates start newest first
+                    cfg.update(shelf_sort=kind, shelf_reverse=rev)
+                    save_config(cfg)
+                    books = sort_books(books, kind, rev)
+                    page = 0
+                    show(f"Sorted by {SORTS[kind]}, {order_name(kind, rev)}. ")
+                elif k in ("n", "PAGEDOWN"):
+                    if page == last:
+                        say("Last page.")
+                    else:
+                        page += 1
+                        show()
+                elif k in ("p", "PAGEUP"):
+                    if page == 0:
+                        say("First page.")
+                    else:
+                        page -= 1
+                        show()
+                elif k in ("HOME", "END"):
+                    page = 0 if k == "HOME" else last
+                    show()
+                elif k == "r":
+                    show()
+                elif k in ("h", "?"):
+                    say(SHELF_HELP)
+                elif k == "q":
+                    return
+                elif k and len(k) == 1 and k.isdigit():
+                    n = read_number(k)
+                    if n is None:
+                        say("Cancelled.")
+                    elif not 1 <= n <= len(books):
+                        say(f"There is no book {n}. The books are numbered 1 to {len(books)}.")
+                    else:
+                        item = books[n - 1]
+        except EOFError:
+            return
+        finally:
+            line_mode()
+        try:
+            player = Player(abs_, item)
+        except urllib.error.URLError as e:
+            say(f"Could not start that book: {e}")
+            continue
+        player.run()
 
 
 # ---------- mpv over JSON IPC ----------
@@ -272,12 +537,14 @@ class Player:
                                        "audio/aac", "audio/webm", "audio/wav", "audio/opus"]}
         s = abs_.api("POST", f"/api/items/{item['id']}/play", body)
         self.session = s["id"]
-        self.title = s.get("displayTitle") or item["media"]["metadata"].get("title")
+        self.title = clean(s.get("displayTitle") or item["media"]["metadata"].get("title"))
         self.duration = s["duration"]
         self.tracks = sorted(s["audioTracks"], key=lambda t: t["startOffset"])
         self.chapters = s.get("chapters") or [
             {"start": t["startOffset"], "end": t["startOffset"] + t["duration"], "title": t.get("title") or f"Track {i + 1}"}
             for i, t in enumerate(self.tracks)]
+        for c in self.chapters:
+            c["title"] = clean(c.get("title")) or "Untitled chapter"
         self.track = None
         self.pos = s.get("currentTime") or 0
         self.listened = 0.0
@@ -450,13 +717,13 @@ class Player:
     # --- bookmarks (stored in Audiobookshelf, so the web and phone apps see them too) ---
     def ask(self, prompt):
         """Read a whole line: leave single-key mode while typing, then go back to it."""
-        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old_term)
+        line_mode()
         try:
             return input(prompt).strip()
         except EOFError:
             return ""
         finally:
-            tty.setcbreak(self.fd)
+            keys_mode()
 
     def add_bookmark(self):
         g = int(self.now())
@@ -476,7 +743,7 @@ class Player:
             return
         say(f"Bookmarks: {len(marks)}")
         for i, b in enumerate(marks, 1):
-            say(f"{i}. {b['title']}, at {spoken(b['time'])}, in {self.chapters[self.chapter_at(b['time'])]['title']}")
+            say(f"{i}. {clean(b['title'])}, at {spoken(b['time'])}, in {self.chapters[self.chapter_at(b['time'])]['title']}")
         ans = self.ask("Number to jump to, d and a number to delete, or Enter to go back: ").lower()
         delete = ans.startswith("d")
         num = ans[1:].strip() if delete else ans
@@ -486,10 +753,10 @@ class Player:
         b = marks[int(num) - 1]
         if delete:
             self.abs.api("DELETE", f"/api/me/item/{self.item_id}/bookmark/{b['time']}")
-            say(f"Deleted bookmark {b['title']}.")
+            say(f"Deleted bookmark {clean(b['title'])}.")
         else:
             self.go(b["time"])
-            say(f"Jumped to {b['title']}.")
+            say(f"Jumped to {clean(b['title'])}.")
 
     def run(self):
         say(f"Playing {self.title}. {spoken(self.duration - self.pos)} left. Press h for help.")
@@ -497,30 +764,21 @@ class Player:
         c = self.chapter_at(self.pos)
         say(self.chapters[c]["title"])
         threading.Thread(target=self.ticker, daemon=True).start()
-        fd = self.fd = sys.stdin.fileno()
-        old = self.old_term = termios.tcgetattr(fd)
+        keys_mode()
+        drop_typed_ahead()
         try:
-            tty.setcbreak(fd)
             while not self.done:
-                r, _, _ = select.select([fd], [], [], 0.5)
-                if not r:
-                    continue
-                k = os.read(fd, 1).decode(errors="ignore")
-                if k == "\x1b":   # arrow keys arrive as ESC [ A..D
-                    seq = b""
-                    while select.select([fd], [], [], 0.05)[0]:
-                        seq += os.read(fd, 1)
-                    k = {b"[A": "UP", b"[B": "DOWN", b"[C": "RIGHT", b"[D": "LEFT",
-                         b"OA": "UP", b"OB": "DOWN", b"OC": "RIGHT", b"OD": "LEFT"}.get(seq, "")
+                try:
+                    k = read_key(0.5)
+                except EOFError:
+                    break
                 if k:
                     try:
                         self.key(k)
-                    except EOFError:
+                    except EOFError:   # mpv went away
                         self.done = True
-        except KeyboardInterrupt:
-            pass
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+            line_mode()
             self.done = True
             self.sync(close=True)
             self.mpv.close()
@@ -532,7 +790,7 @@ class Player:
 USAGE = """Usage:
   plaudio                 books in progress, most recent first
   plaudio search WORDS    find books by title, author, series or narrator
-  plaudio all             every book
+  plaudio shelf           browse every book, 10 at a time (plaudio all does the same)
   plaudio login           log in to Audiobookshelf"""
 
 
@@ -556,17 +814,22 @@ def main():
         say("Your login has expired.")
         login()
         abs_ = ABS(load_config())
-    if not args:
-        mode, words = "continue", []
-    elif args[0] == "search":
-        mode, words = "search", args[1:]
-    elif args[0] == "all":
-        mode, words = "all", []
-    else:
-        mode, words = "search", args   # plaudio harry potter
-    item = choose(abs_, mode, words)
-    if item:
-        Player(abs_, item).run()
+    try:
+        if args[:1] in (["shelf"], ["all"]):
+            shelf(abs_)
+            return
+        if not args:
+            mode, words = "continue", []
+        elif args[0] == "search":
+            mode, words = "search", args[1:]
+        else:
+            mode, words = "search", args   # plaudio harry potter
+        item = choose(abs_, mode, words)
+        if item:
+            Player(abs_, item).run()
+    except KeyboardInterrupt:
+        line_mode()
+        say("\nInterrupted.")
 
 
 if __name__ == "__main__":
