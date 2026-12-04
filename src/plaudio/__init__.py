@@ -280,6 +280,12 @@ def get_progress(abs_):
     return {p["libraryItemId"]: p for p in me.get("mediaProgress", []) if not p.get("episodeId")}
 
 
+def percent(p):
+    """How far through: rounded down, so 99.6% is still 99%, and a few seconds in is "under 1%"."""
+    n = int((p.get("progress") or 0) * 100)
+    return f"{n}%" if n else "under 1%"
+
+
 def describe(item, progress):
     md = item["media"]["metadata"]
     line = clean(md.get("title")) or "?"
@@ -292,7 +298,7 @@ def describe(item, progress):
         line += ". Finished"
     elif p and p.get("currentTime"):
         left = (item["media"].get("duration") or 0) - p["currentTime"]
-        line += f". {int(p['progress'] * 100)} percent, {spoken(left)} left"
+        line += f". {percent(p)}, {spoken(left)} left"
     return line
 
 
@@ -360,7 +366,7 @@ def status(item, progress):
     if p.get("isFinished"):
         return "Finished"
     if p.get("currentTime"):
-        return f"{max(1, int((p.get('progress') or 0) * 100))}%"
+        return percent(p)
     return "Unread"
 
 

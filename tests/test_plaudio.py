@@ -66,7 +66,7 @@ class Helpers(unittest.TestCase):
 
     def test_status(self):
         progress = {"a": {"currentTime": 5, "progress": 0.001}, "b": {"isFinished": True}, "c": {"currentTime": 9, "progress": 0.236}}
-        self.assertEqual(plaudio.status({"id": "a"}, progress), "1%")
+        self.assertEqual(plaudio.status({"id": "a"}, progress), "under 1%")
         self.assertEqual(plaudio.status({"id": "b"}, progress), "Finished")
         self.assertEqual(plaudio.status({"id": "c"}, progress), "23%")
         self.assertEqual(plaudio.status({"id": "z"}, progress), "Unread")
