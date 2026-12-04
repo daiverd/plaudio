@@ -21,7 +21,7 @@ Your listening position syncs with your Audiobookshelf server the same way the o
    sudo apt install mpv
    ```
 
-   Only the `mpv` program is needed, not the libmpv library.
+   Only the `mpv` program is needed, not the libmpv library. If you can't use sudo, or your mpv lives somewhere else, see "Using a different mpv" below.
 
 2. Install plaudio as a command, from this folder:
 
@@ -67,6 +67,8 @@ plaudio lists matching books as a numbered list. Type a number and press Enter t
 | down, up | back or forward 5 minutes |
 | p, n | previous or next chapter |
 | t | where am I: chapter, time into the chapter, time left in the chapter and the book |
+| b | add a bookmark here; type a note, or press Enter to name it after the chapter |
+| l | list bookmarks, then type a number to jump there, d and a number (such as d 2) to delete one, or Enter to go back |
 | [ and ] | slower or faster |
 | - and + | volume down or up |
 | s | sleep timer: each press steps through 15, 30 or 60 minutes, end of chapter, then off |
@@ -74,6 +76,20 @@ plaudio lists matching books as a numbered list. Type a number and press Enter t
 | q | save position and quit |
 
 Times are spoken style ("2 hours 13 minutes") rather than "02:13:00". Each new chapter is announced as it starts.
+
+## Bookmarks
+
+Bookmarks are saved in Audiobookshelf, not on this computer, so the same bookmarks show up in the web player and the phone apps.
+
+## Using a different mpv
+
+By default plaudio runs the `mpv` found on your PATH. To use another one, for example one installed without sudo, add `mpv_path` to `~/.config/plaudio/config.json`:
+
+```
+"mpv_path": "~/apps/mpv/mpv"
+```
+
+The path can start with `~`. If plaudio can't find mpv, it says where it looked.
 
 ## How it works
 
@@ -85,4 +101,3 @@ Times are spoken style ("2 hours 13 minutes") rather than "02:13:00". Each new c
 
 - Playback speed is not remembered between runs. Audiobookshelf does not store speed, so plaudio would have to keep it locally.
 - No Windows support yet. It needs a different way to talk to mpv and to read keys. It may work under WSL.
-- No bookmarks yet.
