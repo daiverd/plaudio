@@ -261,13 +261,12 @@ class Mpv:
         return self.cmd("set_property", name, value)
 
     def close(self):
-        if self.proc.poll() is not None:
-            return
-        try:
-            self.cmd("quit")
-            self.proc.wait(timeout=5)
-        except Exception:
-            self.proc.kill()
+        if self.proc.poll() is None:
+            try:
+                self.cmd("quit")
+                self.proc.wait(timeout=5)
+            except Exception:
+                self.proc.kill()
         try:
             os.unlink(self.path)
             os.rmdir(self.dir)
