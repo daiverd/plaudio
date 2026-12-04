@@ -32,6 +32,8 @@ HELP = """Keys:
   down, up     back or forward 5 minutes
   p, n         previous or next chapter
   t            tell me where I am
+  b            add a bookmark here
+  l            list bookmarks, then jump to or delete one
   [ ]          slower or faster
   - +          volume down or up
   s            sleep timer: 15, 30, 60 minutes, end of chapter, off
@@ -427,6 +429,10 @@ class Player:
                 c = max(c - 1, 0)
             self.go(self.chapters[c]["start"])
             say(self.chapters[c]["title"])
+        elif k == "b":
+            self.add_bookmark()
+        elif k == "l":
+            self.list_bookmarks()
         elif k == "t":
             self.where()
         elif k in ("[", "]"):
@@ -456,14 +462,58 @@ class Player:
         elif k == "q":
             self.done = True
 
+    # --- bookmarks (stored in Audiobookshelf, so the web and phone apps see them too) ---
+    def ask(self, prompt):
+        """Read a whole line: leave single-key mode while typing, then go back to it."""
+        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old_term)
+        try:
+            return input(prompt).strip()
+        except EOFError:
+            return ""
+        finally:
+            tty.setcbreak(self.fd)
+
+    def add_bookmark(self):
+        g = int(self.now())
+        ch = self.chapters[self.chapter_at(g)]["title"]
+        note = self.ask(f"Bookmark note, or Enter to call it {ch}: ") or ch
+        try:
+            self.abs.api("POST", f"/api/me/item/{self.item_id}/bookmark", {"time": g, "title": note})
+            say(f"Bookmarked {note}, at {spoken(g)}.")
+        except urllib.error.HTTPError as e:
+            say(f"Could not add bookmark: {e.code} {e.reason}")
+
+    def list_bookmarks(self):
+        r = self.abs.api("GET", f"/api/me/bookmarks/{self.item_id}") or {}
+        marks = sorted(r.get("bookmarks", []), key=lambda b: b["time"])
+        if not marks:
+            say("No bookmarks in this book. Press b to add one.")
+            return
+        say(f"Bookmarks: {len(marks)}")
+        for i, b in enumerate(marks, 1):
+            say(f"{i}. {b['title']}, at {spoken(b['time'])}, in {self.chapters[self.chapter_at(b['time'])]['title']}")
+        ans = self.ask("Number to jump to, d and a number to delete, or Enter to go back: ").lower()
+        delete = ans.startswith("d")
+        num = ans[1:].strip() if delete else ans
+        if not num.isdigit() or not 1 <= int(num) <= len(marks):
+            say("Back to the book.")
+            return
+        b = marks[int(num) - 1]
+        if delete:
+            self.abs.api("DELETE", f"/api/me/item/{self.item_id}/bookmark/{b['time']}")
+            say(f"Deleted bookmark {b['title']}.")
+        else:
+            self.go(b["time"])
+            say(f"Jumped to {b['title']}.")
+
     def run(self):
         say(f"Playing {self.title}. {spoken(self.duration - self.pos)} left. Press h for help.")
         self.go(self.pos)
         c = self.chapter_at(self.pos)
         say(self.chapters[c]["title"])
         threading.Thread(target=self.ticker, daemon=True).start()
-        fd = sys.stdin.fileno()
-        old = termios.tcgetattr(fd)
+        fd = self.fd = sys.stdin.fileno()
+        old = self.old_term = termios.tcgetattr(fd)
         try:
             tty.setcbreak(fd)
             while not self.done:
