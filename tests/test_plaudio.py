@@ -82,6 +82,7 @@ class Terminal:
                                      stdin=slave, stdout=slave, stderr=slave, env=env,
                                      preexec_fn=self._own_terminal)
         self.out = ""
+        self.everything = ""   # all output, for checking nothing went wrong along the way
         self.lock = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -100,6 +101,7 @@ class Terminal:
                 return
             with self.lock:
                 self.out += data.decode(errors="replace")
+                self.everything += data.decode(errors="replace")
 
     def expect(self, text, timeout=10):
         """Wait for text to appear after the last match; return what came before it."""
@@ -148,6 +150,7 @@ class EndToEnd(unittest.TestCase):
 
     def tearDown(self):
         for t in self.terms:
+            self.assertNotIn("Traceback", t.everything)
             t.close()
         self.abs.stop()
         shutil.rmtree(self.tmp)
@@ -262,11 +265,13 @@ class EndToEnd(unittest.TestCase):
         t.send("q")
         t.expect("Saved at 5 minutes")
         t.expect("Bookshelf, 25 books")
+        time.sleep(1.5)   # long enough for the ticker to wake once more
         self.assertIn("1. [31mRed [0m Alert Fake line by EvilAuthor, 50%", t.expect("10. "))   # read fresh
         self.assertEqual(self.abs.closed, ["book5"])
         t.send("q")
         self.assertEqual(t.proc.wait(5), 0)
         self.assertTrue(t.echo_on())
+        self.assertNotIn("Traceback", t.everything)
 
     def test_no_escape_codes_reach_the_terminal(self):
         t = self.run_plaudio("shelf")

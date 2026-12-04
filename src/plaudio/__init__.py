@@ -638,8 +638,7 @@ class Player:
     def ticker(self):
         last_ch = self.chapter_at(self.pos)
         last = time.time()
-        while not self.done:
-            time.sleep(1)
+        while not self.stopping.wait(1):
             try:
                 nowt = time.time()
                 paused = self.mpv.get("pause")
@@ -670,8 +669,9 @@ class Player:
                     self.sync()
                 if nowt - self.last_sync >= SYNC_EVERY and not paused:
                     self.sync()
-            except EOFError:
+            except (EOFError, OSError):   # mpv went away
                 self.done = True
+                break
 
     def key(self, k):
         m = self.mpv
@@ -776,7 +776,9 @@ class Player:
         self.go(self.pos)
         c = self.chapter_at(self.pos)
         say(self.chapters[c]["title"])
-        threading.Thread(target=self.ticker, daemon=True).start()
+        self.stopping = threading.Event()
+        ticker = threading.Thread(target=self.ticker, daemon=True)
+        ticker.start()
         keys_mode()
         drop_typed_ahead()
         try:
@@ -788,11 +790,13 @@ class Player:
                 if k:
                     try:
                         self.key(k)
-                    except EOFError:   # mpv went away
+                    except (EOFError, OSError):   # mpv went away
                         self.done = True
         finally:
             line_mode()
             self.done = True
+            self.stopping.set()       # stop the ticker before mpv goes
+            ticker.join(5)
             self.sync(close=True)
             self.mpv.close()
             say(f"Saved at {spoken(self.pos)} into {self.title}.")
