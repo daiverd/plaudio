@@ -48,7 +48,6 @@ SHELF_HELP = """Bookshelf keys:
   n or Page Down       next page
   p or Page Up         previous page
   Home, End            first or last page
-  r                    read this page again
   a number, then Enter play that book; Escape cancels the number
   h                    this help
   q                    quit"""
@@ -448,8 +447,6 @@ def shelf(abs_):
                         show()
                 elif k in ("HOME", "END"):
                     page = 0 if k == "HOME" else last
-                    show()
-                elif k == "r":
                     show()
                 elif k in ("h", "?"):
                     say(SHELF_HELP)

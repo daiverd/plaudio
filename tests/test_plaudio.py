@@ -170,8 +170,6 @@ class EndToEnd(unittest.TestCase):
         t.expect("Page 3 of 3.")
         t.send("PAGEUP")
         t.expect("Page 2 of 3.")
-        t.send("r")
-        t.expect("Page 2 of 3.")
         t.send("q")
         self.assertEqual(t.proc.wait(5), 0)
         self.assertTrue(t.echo_on())

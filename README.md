@@ -78,7 +78,6 @@ Bookshelf, 323 books, sorted by title, A to Z. Page 1 of 33.
 | n or Page Down | next page |
 | p or Page Up | previous page |
 | Home, End | first or last page |
-| r | read this page again |
 | a number, then Enter | play that book; Escape cancels the number, Backspace fixes it |
 | h | help |
 | q | quit |
