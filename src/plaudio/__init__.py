@@ -5,10 +5,12 @@ Audio is played by the mpv program, controlled over its JSON IPC socket.
 Listening position is synced to Audiobookshelf like the official apps do.
 """
 
+import atexit
 import getpass
 import json
 import os
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -210,11 +212,15 @@ def choose(abs_, mode, words):
 # ---------- mpv over JSON IPC ----------
 
 class Mpv:
-    def __init__(self):
+    def __init__(self, mpv_path="mpv"):
+        exe = shutil.which(os.path.expanduser(mpv_path))
+        if not exe:
+            sys.exit(f"Can't find mpv at {mpv_path!r}. Install it with: sudo apt install mpv. "
+                     f"Or set mpv_path in {CONFIG_PATH} to where your mpv is.")
         self.dir = tempfile.mkdtemp(prefix="plaudio-")
         self.path = os.path.join(self.dir, "mpv.sock")
         self.proc = subprocess.Popen(
-            ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--keep-open=yes",
+            [exe, "--idle=yes", "--no-video", "--no-terminal", "--keep-open=yes",
              "--input-default-bindings=no", f"--input-ipc-server={self.path}"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
@@ -229,6 +235,7 @@ class Mpv:
         self.buf = b""
         self.rid = 0
         self.lock = threading.Lock()
+        atexit.register(self.close)
 
     def cmd(self, *args):
         with self.lock:
@@ -252,11 +259,13 @@ class Mpv:
         return self.cmd("set_property", name, value)
 
     def close(self):
+        if self.proc.poll() is not None:
+            return
         try:
             self.cmd("quit")
+            self.proc.wait(timeout=5)
         except Exception:
-            pass
-        self.proc.wait(timeout=5)
+            self.proc.kill()
         try:
             os.unlink(self.path)
             os.rmdir(self.dir)
@@ -288,7 +297,8 @@ class Player:
         self.last_sync = time.time()
         self.sleep_at = None      # wall clock time, or "chapter"
         self.done = False
-        self.mpv = Mpv()
+        self.item_id = item["id"]
+        self.mpv = Mpv(self.cfg.get("mpv_path") or "mpv")
 
     # --- position helpers ---
     def source(self, t):
