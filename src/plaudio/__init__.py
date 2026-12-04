@@ -44,6 +44,7 @@ HELP = """Keys:
   q            save position and stop playing"""
 
 SHELF_HELP = """Bookshelf keys:
+  c                    sort by recently played: books you are listening to come first
   a, t, d              sort by author, title or date added; press again to reverse
   n or Page Down       next page
   p or Page Up         previous page
@@ -295,30 +296,19 @@ def describe(item, progress):
     return line
 
 
-def choose(abs_, mode, words):
+def search(abs_, words):
     progress = get_progress(abs_)
-    books = all_books(abs_)
-    if mode == "continue":
-        started = [b for b in books if b["id"] in progress and not progress[b["id"]].get("isFinished")
-                   and progress[b["id"]].get("currentTime")]
-        books = sorted(started, key=lambda b: -progress[b["id"]].get("lastUpdate", 0))
-        heading = "Continue listening"
-        if not books:
-            say("Nothing in progress. Try: plaudio search <words>, or plaudio shelf")
-            return None
-    else:
-        q = " ".join(words).lower()
-        hay = lambda b: " ".join(str(b["media"]["metadata"].get(k) or "") for k in
-                                 ("title", "authorName", "seriesName", "narratorName")).lower()
-        books = [b for b in books if all(w in hay(b) for w in q.split())]
-        heading = f"Matches for {q}"
-        if not books:
-            say("No matches.")
-            return None
-    say(f"{heading}: {len(books)}")
+    q = " ".join(words).lower()
+    hay = lambda b: " ".join(str(b["media"]["metadata"].get(k) or "") for k in
+                             ("title", "authorName", "seriesName", "narratorName")).lower()
+    books = [b for b in all_books(abs_) if all(w in hay(b) for w in q.split())]
+    if not books:
+        say("No matches.")
+        return None
+    say(f"Matches for {q}: {len(books)}")
     for i, b in enumerate(books, 1):
         say(f"{i}. {describe(b, progress)}")
-    if len(books) == 1 and mode == "search":
+    if len(books) == 1:
         return books[0]
     try:
         ans = input("Number to play, or Enter to cancel: ").strip()
@@ -331,7 +321,7 @@ def choose(abs_, mode, words):
 
 # ---------- the bookshelf ----------
 
-SORTS = {"a": "author", "t": "title", "d": "date added"}
+SORTS = {"c": "recently played", "a": "author", "t": "title", "d": "date added"}
 
 
 def natural(text):
@@ -339,9 +329,12 @@ def natural(text):
     return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", text or "", flags=re.ASCII)]
 
 
-def sort_books(books, kind, reverse):
+def sort_books(books, kind, reverse, progress=None):
     md = lambda b: b["media"]["metadata"]
     title = lambda b: natural(md(b).get("titleIgnorePrefix") or md(b).get("title"))   # "Odessa File, The"
+    if kind == "c":   # books you've played, latest first; the rest by title after them
+        played = lambda b: (progress or {}).get(b["id"], {}).get("lastUpdate") or 0
+        return sorted(sorted(books, key=title), key=played, reverse=reverse)
     if kind == "a":
         key = lambda b: (not md(b).get("authorNameLF"), natural(md(b).get("authorNameLF")),   # "McKinty, Adrian"
                          natural(md(b).get("seriesName")), title(b))
@@ -353,6 +346,8 @@ def sort_books(books, kind, reverse):
 
 
 def order_name(kind, reverse):
+    if kind == "c":
+        return "most recent first" if reverse else "least recent first"
     if kind == "d":
         return "newest first" if reverse else "oldest first"
     return "Z to A" if reverse else "A to Z"
@@ -397,14 +392,14 @@ def read_number(first):
 
 def shelf(abs_):
     cfg = abs_.cfg
-    kind, rev = cfg.get("shelf_sort", "t"), cfg.get("shelf_reverse", False)
+    kind, rev = cfg.get("shelf_sort", "c"), cfg.get("shelf_reverse", True)
     if kind not in SORTS:
-        kind, rev = "t", False
+        kind, rev = "c", True
     page = 0
     while True:
         # Read fresh every time, so percentages are current after listening.
         progress = get_progress(abs_)
-        books = sort_books(all_books(abs_), kind, rev)
+        books = sort_books(all_books(abs_), kind, rev, progress)
         if not books:
             say("No books.")
             return
@@ -427,10 +422,10 @@ def shelf(abs_):
                     if k == kind:
                         rev = not rev
                     else:
-                        kind, rev = k, k == "d"    # dates start newest first
+                        kind, rev = k, k in ("c", "d")    # these start newest first, the others A to Z
                     cfg.update(shelf_sort=kind, shelf_reverse=rev)
                     save_config(cfg)
-                    books = sort_books(books, kind, rev)
+                    books = sort_books(books, kind, rev, progress)
                     page = 0
                     show(f"Sorted by {SORTS[kind]}, {order_name(kind, rev)}. ")
                 elif k in ("n", "PAGEDOWN"):
@@ -785,9 +780,8 @@ class Player:
 # ---------- entry point ----------
 
 USAGE = """Usage:
-  plaudio                 books in progress, most recent first
+  plaudio                 the bookshelf: every book, 10 at a time
   plaudio search WORDS    find books by title, author, series or narrator
-  plaudio shelf           browse every book, 10 at a time (plaudio all does the same)
   plaudio login           log in to Audiobookshelf"""
 
 
@@ -812,16 +806,11 @@ def main():
         login()
         abs_ = ABS(load_config())
     try:
-        if args[:1] in (["shelf"], ["all"]):
+        if not args or args[:1] in (["shelf"], ["all"]):
             shelf(abs_)
             return
-        if not args:
-            mode, words = "continue", []
-        elif args[0] == "search":
-            mode, words = "search", args[1:]
-        else:
-            mode, words = "search", args   # plaudio harry potter
-        item = choose(abs_, mode, words)
+        words = args[1:] if args[0] == "search" else args   # plaudio harry potter
+        item = search(abs_, words)
         if item:
             Player(abs_, item).run()
     except KeyboardInterrupt:

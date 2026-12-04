@@ -56,6 +56,13 @@ class Helpers(unittest.TestCase):
         self.assertEqual(ids[0], "book25")
         self.assertEqual(ids[-1], "book4")
 
+    def test_recently_played_sort(self):
+        progress = {"book2": {"lastUpdate": 50}, "book4": {"lastUpdate": 90}}
+        ids = [b["id"] for b in plaudio.sort_books(fakes.library(), "c", True, progress)]
+        self.assertEqual(ids[:4], ["book4", "book2", "book5", "book6"])   # played, then the rest by title
+        ids = [b["id"] for b in plaudio.sort_books(fakes.library(), "c", False, progress)]
+        self.assertEqual(ids[-2:], ["book2", "book4"])
+
     def test_status(self):
         progress = {"a": {"currentTime": 5, "progress": 0.001}, "b": {"isFinished": True}, "c": {"currentTime": 9, "progress": 0.236}}
         self.assertEqual(plaudio.status({"id": "a"}, progress), "1%")
@@ -134,7 +141,7 @@ class EndToEnd(unittest.TestCase):
         self.config = os.path.join(self.tmp, "plaudio", "config.json")
         with open(self.config, "w") as f:
             json.dump({"server": self.abs.url, "refresh_token": "r", "device_id": "test", "path_map": {},
-                       "mpv_path": quiet}, f)
+                       "mpv_path": quiet, "shelf_sort": "t", "shelf_reverse": False}, f)
         self.env = {**os.environ, "XDG_CONFIG_HOME": self.tmp}
         self.terms = []
 
@@ -192,6 +199,33 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((cfg["shelf_sort"], cfg["shelf_reverse"]), ("d", True))
         t = self.run_plaudio("all")
         t.expect("sorted by date added, newest first.")
+
+    def test_plain_plaudio_opens_the_shelf_recently_played_first(self):
+        with open(self.config) as f:
+            cfg = json.load(f)
+        del cfg["shelf_sort"], cfg["shelf_reverse"]
+        with open(self.config, "w") as f:
+            json.dump(cfg, f)
+        t = self.run_plaudio()
+        t.expect("Bookshelf, 25 books, sorted by recently played, most recent first. Page 1 of 3.")
+        page = t.expect("10. ")
+        self.assertIn("1. A Tale of Two Cities by Charles Dickens, 23%", page)
+        self.assertIn("2. Eric by Terry Pratchett, Finished", page)
+        t.send("1", "0", "ENTER")
+        t.expect("Playing Filler 12.")
+        t.send("UP")
+        t.expect("Forward 5 minutes.")
+        t.send("q")
+        t.expect("Bookshelf, 25 books, sorted by recently played")
+        self.assertIn("1. Filler 12 by Nobody, 50%", t.expect("2. "))   # just played: now first
+        t.send("a")
+        t.expect("Sorted by author, A to Z.")
+        t.send("c")
+        t.expect("Sorted by recently played, most recent first.")
+        t.send("c")
+        t.expect("Sorted by recently played, least recent first.")
+        t.send("q")
+        self.assertEqual(t.proc.wait(5), 0)
 
     def test_typing_a_number(self):
         t = self.run_plaudio("shelf")

@@ -48,30 +48,29 @@ Your listening position syncs with your Audiobookshelf server the same way the o
 ## Use
 
 ```
-plaudio                  books you are partway through, most recent first
+plaudio                  the bookshelf: every book, 10 at a time
 plaudio search WORDS     find books by title, author, series or narrator
 plaudio WORDS            the same as search
-plaudio shelf            browse every book, 10 at a time
-plaudio all              the same as shelf
 plaudio login            log in again
 plaudio help             show commands and keys
 ```
 
-plaudio lists matching books as a numbered list. Type a number and press Enter to play that book. If a search finds only one book, it starts playing straight away.
+A search lists matching books as a numbered list. Type a number and press Enter to play that book. If a search finds only one book, it starts playing straight away.
 
 ## The bookshelf
 
-`plaudio shelf` reads out 10 books at a time:
+`plaudio` on its own opens the bookshelf and reads out 10 books at a time. At first it is sorted by recently played, so the books you are listening to come first:
 
 ```
-Bookshelf, 323 books, sorted by title, A to Z. Page 1 of 33.
-1. The 7 Habits of Highly Effective People by Stephen R. Covey, Unread
-2. 9th Judgment by James Patterson, Maxine Paetro, 23%
-3. 1984 by George Orwell, Finished
+Bookshelf, 323 books, sorted by recently played, most recent first. Page 1 of 33.
+1. The Girl with the Dragon Tattoo by Stieg Larsson, 23%
+2. The Blade Itself by Joe Abercrombie, Finished
+3. The 7 Habits of Highly Effective People by Stephen R. Covey, Unread
 ```
 
 | Key | Action |
 |---|---|
+| c | sort by recently played, most recent first; books never played follow, by title |
 | a | sort by author (surname, then series in order, then title) |
 | t | sort by title, ignoring "The" and "A" at the start |
 | d | sort by date added, newest first |

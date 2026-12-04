@@ -4,6 +4,7 @@ import json
 import os
 import re
 import threading
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -32,8 +33,8 @@ def library():
 class FakeABS:
     def __init__(self, tmp):
         self.books = {b["id"]: b for b in library()}
-        self.progress = {"book2": {"libraryItemId": "book2", "currentTime": 138, "progress": 0.23, "isFinished": False},
-                         "book4": {"libraryItemId": "book4", "currentTime": 0, "progress": 1, "isFinished": True}}
+        self.progress = {"book2": {"libraryItemId": "book2", "currentTime": 138, "progress": 0.23, "isFinished": False, "lastUpdate": 50},
+                         "book4": {"libraryItemId": "book4", "currentTime": 0, "progress": 1, "isFinished": True, "lastUpdate": 40}}
         self.closed = []
         self.tracks = []
         for n in range(3):
@@ -83,7 +84,7 @@ class FakeABS:
                 m = re.match(r"/api/session/session-(\w+)/(sync|close)", self.path)
                 if m:
                     t = body["currentTime"]
-                    fake.progress[m.group(1)] = {"libraryItemId": m.group(1), "currentTime": t,
+                    fake.progress[m.group(1)] = {"libraryItemId": m.group(1), "currentTime": t, "lastUpdate": time.time(),
                                                  "progress": t / (3 * TRACK_SECONDS), "isFinished": False}
                     if m.group(2) == "close":
                         fake.closed.append(m.group(1))
