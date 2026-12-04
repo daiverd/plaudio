@@ -51,12 +51,43 @@ Your listening position syncs with your Audiobookshelf server the same way the o
 plaudio                  books you are partway through, most recent first
 plaudio search WORDS     find books by title, author, series or narrator
 plaudio WORDS            the same as search
-plaudio all              every book
+plaudio shelf            browse every book, 10 at a time
+plaudio all              the same as shelf
 plaudio login            log in again
 plaudio help             show commands and keys
 ```
 
 plaudio lists matching books as a numbered list. Type a number and press Enter to play that book. If a search finds only one book, it starts playing straight away.
+
+## The bookshelf
+
+`plaudio shelf` reads out 10 books at a time:
+
+```
+Bookshelf, 323 books, sorted by title, A to Z. Page 1 of 33.
+1. The 7 Habits of Highly Effective People by Stephen R. Covey, Unread
+2. 9th Judgment by James Patterson, Maxine Paetro, 23%
+3. 1984 by George Orwell, Finished
+```
+
+| Key | Action |
+|---|---|
+| a | sort by author (surname, then series in order, then title) |
+| t | sort by title, ignoring "The" and "A" at the start |
+| d | sort by date added, newest first |
+| n or Page Down | next page |
+| p or Page Up | previous page |
+| Home, End | first or last page |
+| r | read this page again |
+| a number, then Enter | play that book; Escape cancels the number, Backspace fixes it |
+| h | help |
+| q | quit |
+
+Pressing the same sort key again reverses the order. The sort you chose is remembered for next time.
+
+Books are numbered through the whole shelf, so a number always means the same book whichever page you are on. When you stop listening with `q`, you are back on the shelf with your progress up to date.
+
+Which words a title sort ignores is set in Audiobookshelf (Settings, "Ignore prefixes when sorting").
 
 ## Keys while playing
 
@@ -73,7 +104,7 @@ plaudio lists matching books as a numbered list. Type a number and press Enter t
 | - and + | volume down or up |
 | s | sleep timer: each press steps through 15, 30 or 60 minutes, end of chapter, then off |
 | h | help |
-| q | save position and quit |
+| q | save position and stop playing |
 
 Times are spoken style ("2 hours 13 minutes") rather than "02:13:00". Each new chapter is announced as it starts.
 
@@ -91,6 +122,14 @@ By default plaudio runs the `mpv` found on your PATH. To use another one, for ex
 
 The path can start with `~`. If plaudio can't find mpv, it says where it looked.
 
+## Keys typed ahead, Ctrl-Z, Ctrl-C
+
+Keys pressed while a book is loading, or while the shelf is being read out after a book, are thrown away, so an extra press doesn't do something on the next screen.
+
+Ctrl-Z, Ctrl-C, closing the terminal and `kill` all put the terminal back to normal, and while playing your position is still saved.
+
+Titles and names from the server are cleaned before they are printed, so odd characters in a tag can't send escape codes to your terminal or make a line read as something else.
+
 ## How it works
 
 - **Starting a book:** plaudio asks Audiobookshelf to start a listening session, the same as the web player. The server replies with the book's tracks, chapters and your saved position.
@@ -101,3 +140,11 @@ The path can start with `~`. If plaudio can't find mpv, it says where it looked.
 
 - Playback speed is not remembered between runs. Audiobookshelf does not store speed, so plaudio would have to keep it locally.
 - No Windows support yet. It needs a different way to talk to mpv and to read keys. It may work under WSL.
+
+## Tests
+
+```
+uv run python -m unittest discover tests
+```
+
+They take about 10 seconds. They run plaudio in a pretend terminal against a pretend Audiobookshelf server, and mpv plays silent files with no sound output, so your server and your listening position are never touched.
