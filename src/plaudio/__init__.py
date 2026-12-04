@@ -44,7 +44,7 @@ HELP = """Keys:
   q            save position and stop playing"""
 
 SHELF_HELP = """Bookshelf keys:
-  c                    sort by recently played: books you are listening to come first
+  c                    only the books you have played, most recent first
   a, t, d              sort by author, title or date added; press again to reverse
   n or Page Down       next page
   p or Page Up         previous page
@@ -332,9 +332,11 @@ def natural(text):
 def sort_books(books, kind, reverse, progress=None):
     md = lambda b: b["media"]["metadata"]
     title = lambda b: natural(md(b).get("titleIgnorePrefix") or md(b).get("title"))   # "Odessa File, The"
-    if kind == "c":   # books you've played, latest first; the rest by title after them
-        played = lambda b: (progress or {}).get(b["id"], {}).get("lastUpdate") or 0
-        return sorted(sorted(books, key=title), key=played, reverse=reverse)
+    if kind == "c":   # only books you've actually listened to, latest first
+        progress = progress or {}
+        p = lambda b: progress.get(b["id"]) or {}
+        played = [b for b in books if p(b).get("currentTime") or p(b).get("isFinished")]
+        return sorted(played, key=lambda b: p(b).get("lastUpdate") or 0, reverse=reverse)
     if kind == "a":
         key = lambda b: (not md(b).get("authorNameLF"), natural(md(b).get("authorNameLF")),   # "McKinty, Adrian"
                          natural(md(b).get("seriesName")), title(b))
@@ -399,19 +401,36 @@ def shelf(abs_):
     while True:
         # Read fresh every time, so percentages are current after listening.
         progress = get_progress(abs_)
-        books = sort_books(all_books(abs_), kind, rev, progress)
-        if not books:
+        everything = all_books(abs_)
+        if not everything:
             say("No books.")
             return
-        last = (len(books) - 1) // PAGE
-        page = min(page, last)
 
-        def show(heading=""):
-            say(f"{heading}Page {page + 1} of {last + 1}.")
+        def arrange():
+            nonlocal books, last
+            books = sort_books(everything, kind, rev, progress)
+            last = max(len(books) - 1, 0) // PAGE
+
+        def heading():
+            count = f"{len(books)} book{'' if len(books) == 1 else 's'}"
+            if kind != "c":
+                return f"Bookshelf, {count}, sorted by {SORTS[kind]}, {order_name(kind, rev)}. "
+            if not books:
+                return "Nothing played yet. Press t, a or d to see every book. "
+            return f"Recently played, {count}, {order_name(kind, rev)}. "
+
+        def show(head=""):
+            if not books:
+                say(head.strip())
+                return
+            say(f"{head}Page {page + 1} of {last + 1}.")
             for i in range(page * PAGE, min(len(books), (page + 1) * PAGE)):
                 say(shelf_line(i + 1, books[i], progress))
 
-        show(f"Bookshelf, {len(books)} books, sorted by {SORTS[kind]}, {order_name(kind, rev)}. ")
+        books, last = [], 0
+        arrange()
+        page = min(page, last)
+        show(heading())
         keys_mode()
         drop_typed_ahead()
         item = None
@@ -425,9 +444,9 @@ def shelf(abs_):
                         kind, rev = k, k in ("c", "d")    # these start newest first, the others A to Z
                     cfg.update(shelf_sort=kind, shelf_reverse=rev)
                     save_config(cfg)
-                    books = sort_books(books, kind, rev, progress)
+                    arrange()
                     page = 0
-                    show(f"Sorted by {SORTS[kind]}, {order_name(kind, rev)}. ")
+                    show(heading())
                 elif k in ("n", "PAGEDOWN"):
                     if page == last:
                         say("Last page.")
@@ -451,6 +470,8 @@ def shelf(abs_):
                     n = read_number(k)
                     if n is None:
                         say("Cancelled.")
+                    elif not books:
+                        say("There are no books on this list.")
                     elif not 1 <= n <= len(books):
                         say(f"There is no book {n}. The books are numbered 1 to {len(books)}.")
                     else:

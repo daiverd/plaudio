@@ -57,11 +57,12 @@ class Helpers(unittest.TestCase):
         self.assertEqual(ids[-1], "book4")
 
     def test_recently_played_sort(self):
-        progress = {"book2": {"lastUpdate": 50}, "book4": {"lastUpdate": 90}}
+        progress = {"book2": {"lastUpdate": 50, "currentTime": 9}, "book4": {"lastUpdate": 90, "isFinished": True},
+                    "book6": {"lastUpdate": 99, "currentTime": 0}}   # opened but never listened to
         ids = [b["id"] for b in plaudio.sort_books(fakes.library(), "c", True, progress)]
-        self.assertEqual(ids[:4], ["book4", "book2", "book5", "book6"])   # played, then the rest by title
+        self.assertEqual(ids, ["book4", "book2"])
         ids = [b["id"] for b in plaudio.sort_books(fakes.library(), "c", False, progress)]
-        self.assertEqual(ids[-2:], ["book2", "book4"])
+        self.assertEqual(ids, ["book2", "book4"])
 
     def test_status(self):
         progress = {"a": {"currentTime": 5, "progress": 0.001}, "b": {"isFinished": True}, "c": {"currentTime": 9, "progress": 0.236}}
@@ -185,12 +186,12 @@ class EndToEnd(unittest.TestCase):
         t = self.run_plaudio("shelf")
         t.expect("Page 1 of 3.")
         t.send("a")
-        t.expect("Sorted by author, A to Z. Page 1 of 3.")
+        t.expect("Bookshelf, 25 books, sorted by author, A to Z. Page 1 of 3.")
         self.assertIn("2. A Tale of Two Cities by Charles Dickens, 23%", t.expect("10. "))
         t.send("a")
-        t.expect("Sorted by author, Z to A.")
+        t.expect("Bookshelf, 25 books, sorted by author, Z to A.")
         t.send("d")
-        t.expect("Sorted by date added, newest first.")
+        t.expect("Bookshelf, 25 books, sorted by date added, newest first.")
         self.assertIn("1. Filler 25", t.expect("2. "))
         t.send("q")
         t.proc.wait(5)
@@ -200,30 +201,44 @@ class EndToEnd(unittest.TestCase):
         t = self.run_plaudio("all")
         t.expect("sorted by date added, newest first.")
 
-    def test_plain_plaudio_opens_the_shelf_recently_played_first(self):
+    def use_default_sort(self):
         with open(self.config) as f:
             cfg = json.load(f)
         del cfg["shelf_sort"], cfg["shelf_reverse"]
         with open(self.config, "w") as f:
             json.dump(cfg, f)
+
+    def test_plain_plaudio_opens_recently_played(self):
+        self.use_default_sort()
         t = self.run_plaudio()
-        t.expect("Bookshelf, 25 books, sorted by recently played, most recent first. Page 1 of 3.")
-        page = t.expect("10. ")
+        t.expect("Recently played, 2 books, most recent first. Page 1 of 1.")
+        page = t.expect("2. Eric")
         self.assertIn("1. A Tale of Two Cities by Charles Dickens, 23%", page)
-        self.assertIn("2. Eric by Terry Pratchett, Finished", page)
+        t.send("t")
+        t.expect("Bookshelf, 25 books, sorted by title, A to Z. Page 1 of 3.")
         t.send("1", "0", "ENTER")
-        t.expect("Playing Filler 12.")
+        t.expect("Playing Filler 13.")
         t.send("UP")
         t.expect("Forward 5 minutes.")
         t.send("q")
-        t.expect("Bookshelf, 25 books, sorted by recently played")
-        self.assertIn("1. Filler 12 by Nobody, 50%", t.expect("2. "))   # just played: now first
-        t.send("a")
-        t.expect("Sorted by author, A to Z.")
+        t.expect("sorted by title")
         t.send("c")
-        t.expect("Sorted by recently played, most recent first.")
+        t.expect("Recently played, 3 books, most recent first. Page 1 of 1.")
+        self.assertIn("1. Filler 13 by Nobody, 50%", t.expect("3. "))   # just played: now first
         t.send("c")
-        t.expect("Sorted by recently played, least recent first.")
+        t.expect("Recently played, 3 books, least recent first.")
+        t.send("q")
+        self.assertEqual(t.proc.wait(5), 0)
+
+    def test_nothing_played_yet(self):
+        self.use_default_sort()
+        self.abs.progress.clear()
+        t = self.run_plaudio()
+        t.expect("Nothing played yet. Press t, a or d to see every book.")
+        t.send("1", "ENTER")
+        t.expect("There are no books on this list.")
+        t.send("d")
+        t.expect("Bookshelf, 25 books, sorted by date added, newest first. Page 1 of 3.")
         t.send("q")
         self.assertEqual(t.proc.wait(5), 0)
 

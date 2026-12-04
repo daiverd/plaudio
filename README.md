@@ -59,18 +59,26 @@ A search lists matching books as a numbered list. Type a number and press Enter 
 
 ## The bookshelf
 
-`plaudio` on its own opens the bookshelf and reads out 10 books at a time. At first it is sorted by recently played, so the books you are listening to come first:
+`plaudio` on its own opens the bookshelf. At first it shows only the books you have played, most recent first:
 
 ```
-Bookshelf, 323 books, sorted by recently played, most recent first. Page 1 of 33.
+Recently played, 2 books, most recent first. Page 1 of 1.
 1. The Girl with the Dragon Tattoo by Stieg Larsson, 23%
 2. The Blade Itself by Joe Abercrombie, Finished
-3. The 7 Habits of Highly Effective People by Stephen R. Covey, Unread
+```
+
+Press `t`, `a` or `d` to see every book, 10 at a time:
+
+```
+Bookshelf, 323 books, sorted by title, A to Z. Page 1 of 33.
+1. The 7 Habits of Highly Effective People by Stephen R. Covey, Unread
+2. 9th Judgment by James Patterson, Maxine Paetro, Unread
+3. 1984 by George Orwell, Finished
 ```
 
 | Key | Action |
 |---|---|
-| c | sort by recently played, most recent first; books never played follow, by title |
+| c | only the books you have played, most recent first |
 | a | sort by author (surname, then series in order, then title) |
 | t | sort by title, ignoring "The" and "A" at the start |
 | d | sort by date added, newest first |
