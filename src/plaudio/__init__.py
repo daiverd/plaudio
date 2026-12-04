@@ -370,9 +370,18 @@ def status(item, progress):
     return "Unread"
 
 
+def series_prefix(md):
+    """ "Dirk Pitt, 10 " for a book in a series, "" otherwise. A book in two series uses the first."""
+    name = clean(md.get("seriesName"))
+    if not name:
+        return ""
+    m = re.match(r"(.*?) #(\S+?)(?:, |$)", name)
+    return f"{m.group(1)}, {m.group(2)} " if m else f"{name}, "
+
+
 def shelf_line(n, item, progress):
     md = item["media"]["metadata"]
-    line = f"{n}. {clean(md.get('title')) or '?'}"
+    line = f"{n}. {series_prefix(md)}{clean(md.get('title')) or '?'}"
     if md.get("authorName"):
         line += f" by {clean(md['authorName'])}"
     return f"{line}, {status(item, progress)}"

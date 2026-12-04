@@ -64,6 +64,16 @@ class Helpers(unittest.TestCase):
         ids = [b["id"] for b in plaudio.sort_books(fakes.library(), "c", False, progress)]
         self.assertEqual(ids, ["book2", "book4"])
 
+    def test_series_prefix(self):
+        prefix = lambda name: plaudio.series_prefix({"seriesName": name})
+        self.assertEqual(prefix("Dirk Pitt #10"), "Dirk Pitt, 10 ")
+        self.assertEqual(prefix("Sword of Truth #12, Richard and Kahlan #1"), "Sword of Truth, 12 ")
+        self.assertEqual(prefix("Discworld #1.5"), "Discworld, 1.5 ")
+        self.assertEqual(prefix("Deep Space Nine"), "Deep Space Nine, ")
+        self.assertEqual(prefix("Cookson Catherine, Stories from the Fifteen Streets"),
+                         "Cookson Catherine, Stories from the Fifteen Streets, ")
+        self.assertEqual(prefix(""), "")
+
     def test_status(self):
         progress = {"a": {"currentTime": 5, "progress": 0.001}, "b": {"isFinished": True}, "c": {"currentTime": 9, "progress": 0.236}}
         self.assertEqual(plaudio.status({"id": "a"}, progress), "under 1%")
@@ -165,7 +175,7 @@ class EndToEnd(unittest.TestCase):
         t.expect("Bookshelf, 25 books, sorted by title, A to Z. Page 1 of 3.")
         page1 = t.expect("10. ")
         self.assertIn("1. [31mRed [0m Alert Fake line by EvilAuthor, Unread", page1)
-        self.assertIn("by Terry Pratchett, Finished", page1)
+        self.assertIn("2. Discworld, 9 Eric by Terry Pratchett, Finished", page1)
         t.send("n")
         t.expect("Page 2 of 3.")
         t.send("PAGEDOWN")
@@ -215,7 +225,7 @@ class EndToEnd(unittest.TestCase):
         self.use_default_sort()
         t = self.run_plaudio()
         t.expect("Recently played, 2 books, most recent first. Page 1 of 1.")
-        page = t.expect("2. Eric")
+        page = t.expect("2. Discworld, 9 Eric")
         self.assertIn("1. A Tale of Two Cities by Charles Dickens, 23%", page)
         t.send("t")
         t.expect("Bookshelf, 25 books, sorted by title, A to Z. Page 1 of 3.")

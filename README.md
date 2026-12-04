@@ -63,8 +63,8 @@ A search lists matching books as a numbered list. Type a number and press Enter 
 
 ```
 Recently played, 2 books, most recent first. Page 1 of 1.
-1. The Girl with the Dragon Tattoo by Stieg Larsson, 23%
-2. The Blade Itself by Joe Abercrombie, Finished
+1. Millennium, 1 The Girl with the Dragon Tattoo by Stieg Larsson, 23%
+2. The First Law, 1 The Blade Itself by Joe Abercrombie, Finished
 ```
 
 Press `t`, `a` or `d` to see every book, 10 at a time:
