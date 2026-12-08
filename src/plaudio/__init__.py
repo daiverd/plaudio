@@ -219,12 +219,12 @@ class ABS:
                 self.cfg["refresh_token"] = r["user"]["refreshToken"]
                 save_config(self.cfg)
 
-    def api(self, method, path, body=None):
+    def api(self, method, path, body=None, headers=None):
         if not self.access:
             self.refresh()
         for attempt in (1, 2):
             try:
-                return self._raw(method, path, body, {"Authorization": f"Bearer {self.access}"})
+                return self._raw(method, path, body, {"Authorization": f"Bearer {self.access}", **(headers or {})})
             except urllib.error.HTTPError as e:
                 if e.code == 401 and attempt == 1:
                     self.refresh()
@@ -520,6 +520,7 @@ class Mpv:
         theirs.close()
         self.buf = b""
         self.rid = 0
+        self.errors = []   # why files failed to play, from mpv's end-file events
         self.lock = threading.Lock()
         atexit.register(self.close)
 
@@ -535,6 +536,8 @@ class Mpv:
                     self.buf += chunk
                 line, self.buf = self.buf.split(b"\n", 1)
                 msg = json.loads(line)
+                if msg.get("event") == "end-file" and msg.get("reason") == "error":
+                    self.errors.append(msg.get("file_error") or "unknown error")
                 if msg.get("request_id") == self.rid:
                     return msg.get("data")
 
@@ -574,6 +577,7 @@ class Player:
         for c in self.chapters:
             c["title"] = clean(c.get("title")) or "Untitled chapter"
         self.track = None
+        self.loaded = None        # what mpv was last asked to play: a file or a URL
         self.pos = s.get("currentTime") or 0
         self.listened = 0.0
         self.last_sync = time.time()
@@ -583,7 +587,8 @@ class Player:
         self.mpv = Mpv(self.cfg.get("mpv_path") or "mpv")
 
     # --- position helpers ---
-    def source(self, t):
+    def local(self, t):
+        """The track's file on this computer, or None to stream it."""
         path = (t.get("metadata") or {}).get("path") or ""
         for src, dst in self.cfg.get("path_map", {}).items():
             if path.startswith(src):
@@ -592,8 +597,29 @@ class Player:
                     return local
         if path and os.path.exists(path):
             return path
+        return None
+
+    def source(self, t):
+        local = self.local(t)
+        if local:
+            return local
         self.mpv.set("http-header-fields", [f"Authorization: Bearer {self.abs.access}"])
         return self.abs.server + t["contentUrl"]
+
+    def stream_problem(self, t):
+        """Ask the server for the first byte of a streamed track; say what went wrong, or None if it's fine."""
+        if self.local(t):
+            return None
+        url = clean(self.abs.server + t["contentUrl"])
+        try:
+            self.abs.api("GET", t["contentUrl"], headers={"Range": "bytes=0-0"})
+        except urllib.error.HTTPError as e:
+            return f"The server answered {e.code} {clean(e.reason)} for {url}"
+        except urllib.error.URLError as e:
+            return f"Could not reach {url}: {clean(e.reason)}"
+        except OSError as e:
+            return f"Could not reach {url}: {clean(e)}"
+        return None
 
     def track_at(self, g):
         idx = 0
@@ -627,7 +653,8 @@ class Player:
             self.mpv.cmd("seek", off, "absolute")
         else:
             self.track = i
-            self.mpv.cmd("loadfile", self.source(self.tracks[i]), "replace", -1, {"start": str(off)})
+            self.loaded = self.source(self.tracks[i])
+            self.mpv.cmd("loadfile", self.loaded, "replace", -1, {"start": str(off)})
         self.pos = g
 
     # --- speech ---
@@ -661,6 +688,11 @@ class Player:
                     self.listened += nowt - last
                 last = nowt
                 g = self.now()
+                if self.mpv.errors:
+                    say(f"Could not play track {self.track + 1} of {len(self.tracks)}. "
+                        f"mpv said: {clean(self.mpv.errors[-1])}, for {clean(self.loaded)}")
+                    self.done = True
+                    break
                 if self.mpv.get("eof-reached"):
                     if self.track + 1 < len(self.tracks):
                         self.go(self.tracks[self.track + 1]["startOffset"])
@@ -787,6 +819,12 @@ class Player:
             say(f"Jumped to {clean(b['title'])}.")
 
     def run(self):
+        problem = self.stream_problem(self.tracks[self.track_at(self.pos)])
+        if problem:
+            say(f"Could not play {self.title}. {problem}")
+            self.sync(close=True)
+            self.mpv.close()
+            return
         say(f"Playing {self.title}. {spoken(self.duration - self.pos)} left. Press h for help.")
         self.go(self.pos)
         c = self.chapter_at(self.pos)

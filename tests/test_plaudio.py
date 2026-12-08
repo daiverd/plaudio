@@ -283,6 +283,48 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(t.echo_on())
         self.assertNotIn("Traceback", t.everything)
 
+    def test_streaming(self):
+        self.abs.stream = True
+        t = self.run_plaudio("shelf")
+        t.expect("Page 1 of 3.")
+        t.send("1", "ENTER")
+        t.expect("Playing [31mRed [0m Alert Fake line.")
+        t.send("UP")
+        t.expect("Forward 5 minutes.")
+        t.send("q")
+        t.expect("Saved at 5 minutes")
+        t.send("q")
+        self.assertEqual(t.proc.wait(5), 0)
+
+    def test_server_cannot_send_the_book(self):
+        self.abs.stream = True
+        self.abs.missing = {0, 1, 2}
+        t = self.run_plaudio("shelf")
+        t.expect("Page 1 of 3.")
+        t.send("1", "ENTER")
+        t.expect(f"Could not play [31mRed [0m Alert Fake line. The server answered 404 Not Found for "
+                 f"{self.abs.url}/api/items/book5/file/0")
+        t.expect("Bookshelf, 25 books")
+        self.assertEqual(self.abs.closed, ["book5"])
+        self.assertEqual(self.abs.progress["book5"]["currentTime"], 0)
+        t.send("q")
+        self.assertEqual(t.proc.wait(5), 0)
+
+    def test_server_cannot_send_the_next_track(self):
+        self.abs.stream = True
+        self.abs.missing = {1}
+        self.abs.progress["book5"] = {"libraryItemId": "book5", "currentTime": fakes.TRACK_SECONDS - 1}
+        t = self.run_plaudio("shelf")
+        t.expect("Page 1 of 3.")
+        t.send("1", "ENTER")
+        t.expect("Playing")
+        t.expect(f"Could not play track 2 of 3. mpv said: loading failed, for "
+                 f"{self.abs.url}/api/items/book5/file/1", timeout=15)
+        t.expect("Saved at")
+        t.expect("Bookshelf, 25 books")
+        t.send("q")
+        self.assertEqual(t.proc.wait(5), 0)
+
     def test_no_escape_codes_reach_the_terminal(self):
         t = self.run_plaudio("shelf")
         t.expect("Page 1 of 3.")
