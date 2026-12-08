@@ -118,6 +118,23 @@ Times are spoken style ("2 hours 13 minutes") rather than "02:13:00". Each new c
 
 Bookmarks are saved in Audiobookshelf, not on this computer, so the same bookmarks show up in the web player and the phone apps.
 
+## When a book won't play
+
+If the server can't send a book's audio, plaudio says so and why, then goes back to the shelf. It doesn't sit there in silence. Before streaming, it asks the server for the first track and reports exactly what came back, with the address it asked:
+
+```
+Could not play The Blade Itself. The server answered 404 Not Found for https://abs.example.com/api/items/…/file/…
+Could not play The Blade Itself. Could not reach https://abs.example.com/api/items/…/file/…: Connection refused
+```
+
+If a later track fails partway through the book, plaudio says which track failed and what mpv reported, then saves your place:
+
+```
+Could not play track 2 of 14. mpv said: loading failed, for https://abs.example.com/api/items/…/file/…
+```
+
+A 404 for a book the shelf still lists usually means the server has lost sight of its files. For example, the library drive wasn't mounted when Audiobookshelf started. Restarting Audiobookshelf after the drive is mounted fixes that.
+
 ## Using a different mpv
 
 By default plaudio runs the `mpv` found on your PATH. To use another one, for example one installed without sudo, add `mpv_path` to `~/.config/plaudio/config.json`:
@@ -139,7 +156,7 @@ Titles and names from the server are cleaned before they are printed, so odd cha
 ## How it works
 
 - **Starting a book:** plaudio asks Audiobookshelf to start a listening session, the same as the web player. The server replies with the book's tracks, chapters and your saved position.
-- **Playing:** plaudio runs `mpv` in the background, with no terminal output and no keys of its own, and controls it over mpv's JSON IPC socket. It plays one track at a time and moves on to the next one when a track ends.
+- **Playing:** plaudio runs `mpv` in the background, with no terminal output and no keys of its own, and controls it over mpv's JSON IPC socket. It plays one track at a time and moves on to the next one when a track ends. Before streaming, plaudio checks that the server will send the first track, and if mpv can't open a track it says so and stops.
 - **Saving your place:** your position is sent to the server every 15 seconds while playing, whenever you pause, and when you quit. When you finish the last track, the book is marked finished.
 
 ## Not yet
@@ -153,4 +170,4 @@ Titles and names from the server are cleaned before they are printed, so odd cha
 uv run python -m unittest discover tests
 ```
 
-They take about 10 seconds. They run plaudio in a pretend terminal against a pretend Audiobookshelf server, and mpv plays silent files with no sound output, so your server and your listening position are never touched.
+They take about 20 seconds. They run plaudio in a pretend terminal against a pretend Audiobookshelf server, and mpv plays silent files with no sound output, so your server and your listening position are never touched.
